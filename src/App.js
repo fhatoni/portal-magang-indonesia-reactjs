@@ -8,36 +8,40 @@ const App = () => {
   // --- State ---
   const [activeTab, setActiveTab] = useState("jobs"); // 'jobs' or 'companies'
 
-  // Jobs Data
+  // Jobs Data (Server-Side Pagination)
   const [jobs, setJobs] = useState([]);
   const [jobsMeta, setJobsMeta] = useState({ total: 0, lastPage: 1 });
 
-  // Companies Data
+  // Companies Data (Client-Side Pagination from 1000 items)
   const [companies, setCompanies] = useState([]);
-  const [companiesMeta, setCompaniesMeta] = useState({ total: 0, lastPage: 1 });
+  // We don't rely on server meta for companies anymore since we fetch 'all' (1000)
 
   // Shared UI State
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedJob, setSelectedJob] = useState(null);
+
+  // Pagination State
+  const [currentJobPage, setCurrentJobPage] = useState(1);
+  const [currentCompanyPage, setCurrentCompanyPage] = useState(1);
+  const [serverCompanyPage, setServerCompanyPage] = useState(1); // Track server batch page
 
   // Filter State
   const [selectedProvince, setSelectedProvince] = useState("");
   const [selectedCity, setSelectedCity] = useState("");
 
   // --- Effects ---
+  // --- Effects ---
+
+  // 1. Fetch Jobs
   useEffect(() => {
-    if (selectedJob) return;
+    if (activeTab === "jobs" && !selectedJob) {
+      setLoading(true);
+      setError(null);
 
-    setLoading(true);
-    setError(null);
-
-    const loadData = async () => {
-      try {
-        if (activeTab === "jobs") {
-          const response = await fetchJobs(currentPage);
+      fetchJobs(currentJobPage)
+        .then((response) => {
           setJobs(response.data || []);
           if (response.meta?.pagination) {
             setJobsMeta({
@@ -45,33 +49,47 @@ const App = () => {
               lastPage: response.meta.pagination.last_page,
             });
           }
-        } else {
-          const response = await fetchCompanies(currentPage);
-          setCompanies(response.data || []);
-          if (response.meta?.pagination) {
-            setCompaniesMeta({
-              total: response.meta.pagination.total,
-              lastPage: response.meta.pagination.last_page,
-            });
-          }
-        }
-      } catch (err) {
-        console.error("Error loading data:", err);
-        setError("Gagal memuat data. Silakan periksa koneksi atau coba lagi.");
-        if (activeTab === "jobs") setJobs([]);
-        else setCompanies([]);
-      } finally {
-        setLoading(false);
-      }
-    };
+        })
+        .catch((err) => {
+          console.error("Error loading jobs:", err);
+          setError("Gagal memuat data lowongan.");
+          setJobs([]);
+        })
+        .finally(() => {
+          setLoading(false);
+        });
+    }
+  }, [activeTab, currentJobPage, selectedJob]);
 
-    loadData();
-  }, [activeTab, currentPage, selectedJob]);
+  // 2. Fetch Companies (Once or if empty)
+  useEffect(() => {
+    if (activeTab === "companies" && !selectedJob && companies.length === 0) {
+      setLoading(true);
+      setError(null);
+
+      fetchCompanies(1) // Always page 1 (1000 items)
+        .then((response) => {
+          setCompanies(response.data || []);
+        })
+        .catch((err) => {
+          console.error("Error loading companies:", err);
+          setError("Gagal memuat data perusahaan.");
+          // Don't clear companies on error if we had some? (Though condition prevents running if length>0)
+        })
+        .finally(() => {
+          setLoading(false);
+        });
+    }
+  }, [activeTab, selectedJob, companies.length]);
 
   // --- Handlers ---
   const handleTabChange = (tab) => {
     setActiveTab(tab);
-    setCurrentPage(1);
+    // Reset standard pagination for jobs
+    if (tab === "jobs") setCurrentJobPage(1);
+    // Reset client pagination for companies
+    if (tab === "companies") setCurrentCompanyPage(1);
+
     setSearchQuery("");
     setSelectedProvince("");
     setSelectedCity("");
@@ -79,12 +97,21 @@ const App = () => {
     setError(null);
   };
 
-  const handleSearch = (e) => setSearchQuery(e.target.value);
+  const handleSearch = (e) => {
+    setSearchQuery(e.target.value);
+    setCurrentCompanyPage(1); // Reset company page on search
+  };
+
   const handleProvinceChange = (e) => {
     setSelectedProvince(e.target.value);
     setSelectedCity("");
+    setCurrentCompanyPage(1); // Reset company page on filter
   };
-  const handleCityChange = (e) => setSelectedCity(e.target.value);
+
+  const handleCityChange = (e) => {
+    setSelectedCity(e.target.value);
+    setCurrentCompanyPage(1); // Reset company page on filter
+  };
 
   const handleViewDetail = (job) => {
     setSelectedJob(job);
@@ -96,7 +123,35 @@ const App = () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // --- Helpers ---
+  const handleLoadMore = async () => {
+    setLoading(true);
+    try {
+      const nextPage = serverCompanyPage + 1;
+      const response = await fetchCompanies(nextPage);
+      const newCompanies = response.data || [];
+
+      if (newCompanies.length > 0) {
+        // Unique check to avoid duplicates if API returns same data
+        const existingIds = new Set(companies.map(c => c.id_perusahaan));
+        const uniqueNewCompanies = newCompanies.filter(c => !existingIds.has(c.id_perusahaan));
+
+        if (uniqueNewCompanies.length > 0) {
+          setCompanies(prev => [...prev, ...uniqueNewCompanies]);
+          setServerCompanyPage(nextPage);
+        } else {
+          console.log("No new unique companies found in next batch.");
+          // Optionally handle "End of Data" visual cue
+        }
+      }
+    } catch (err) {
+      console.error("Error loading more data:", err);
+      setError("Gagal memuat data tambahan.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Helper: Extract Locations ---
   const currentData = activeTab === "jobs" ? jobs : companies;
 
   const provinces = useMemo(() => {
@@ -119,7 +174,9 @@ const App = () => {
     return [...new Set(rawCities)].sort();
   }, [currentData, activeTab, selectedProvince]);
 
-  // --- Filtering ---
+  // --- Filtering & Slicing ---
+
+  // Jobs (Server Side Pagination - Filter applied to current 10 items)
   const filteredJobs = useMemo(() => jobs.filter((job) => {
     if (searchQuery) {
       const term = searchQuery.toLowerCase();
@@ -134,7 +191,8 @@ const App = () => {
     return true;
   }), [jobs, searchQuery, selectedProvince, selectedCity]);
 
-  const filteredCompanies = useMemo(() => companies.filter((company) => {
+  // Companies (Client Side Pagination - Filter applied to ALL fetched items)
+  const filteredAllCompanies = useMemo(() => companies.filter((company) => {
     if (searchQuery) {
       const term = searchQuery.toLowerCase();
       const matchesSearch =
@@ -148,6 +206,13 @@ const App = () => {
     return true;
   }), [companies, searchQuery, selectedProvince, selectedCity]);
 
+  // Companies Paged
+  const ITEMS_PER_PAGE = 20;
+  const companyTotalPages = Math.ceil(filteredAllCompanies.length / ITEMS_PER_PAGE);
+  const slicedCompanies = filteredAllCompanies.slice(
+    (currentCompanyPage - 1) * ITEMS_PER_PAGE,
+    currentCompanyPage * ITEMS_PER_PAGE
+  );
 
   return (
     <div className="min-h-screen bg-gray-50 font-sans text-gray-900 flex flex-col">
@@ -201,6 +266,9 @@ const App = () => {
               </h2>
               <p className="text-sm text-gray-500 max-w-lg mx-auto">
                 Cari magang impian di ribuan perusahaan dan instansi pemerintah.
+                {activeTab === "companies" && companies.length > 0 &&
+                  <span className="block mt-1 text-xs text-teal-600 font-medium"> Data yang dimuat sebanyak {companies.length} data perusahaan, muat lagi data perusahaan untuk pencarian akurat</span>
+                }
               </p>
             </div>
 
@@ -295,28 +363,31 @@ const App = () => {
         )}
 
         {selectedJob ? (
+          // --- DETAIL VIEW ---
           <JobDetail job={selectedJob} onBack={handleBack} />
         ) : (
+          // --- LIST VIEWS ---
           <>
             {activeTab === "jobs" ? (
               <JobList
                 jobs={filteredJobs}
                 totalJobs={jobsMeta.total}
                 loading={loading}
-                currentPage={currentPage}
+                currentPage={currentJobPage}
                 lastPage={jobsMeta.lastPage}
-                setCurrentPage={setCurrentPage}
+                setCurrentPage={setCurrentJobPage}
                 onViewDetail={handleViewDetail}
                 error={error}
               />
             ) : (
               <CompanyList
-                companies={filteredCompanies}
-                totalCompanies={companiesMeta.total}
+                companies={slicedCompanies} // Use sliced data
+                totalCompanies={filteredAllCompanies.length} // Use total filtered count
                 loading={loading}
-                currentPage={currentPage}
-                lastPage={companiesMeta.lastPage}
-                setCurrentPage={setCurrentPage}
+                currentPage={currentCompanyPage}
+                lastPage={companyTotalPages}
+                setCurrentPage={setCurrentCompanyPage}
+                onLoadMore={handleLoadMore} // Pass the handler
                 error={error}
               />
             )}
@@ -324,6 +395,7 @@ const App = () => {
         )}
       </main>
 
+      {/* --- Simple Footer --- */}
       <footer className="bg-white border-t border-gray-200 mt-auto">
         <div className="max-w-7xl mx-auto py-6 px-4">
           <p className="text-center text-gray-400 text-xs sm:text-sm">&copy; {new Date().getFullYear()} Portal Magang Indonesia. Data courtesy of Kemnaker RI.</p>

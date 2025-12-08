@@ -1,6 +1,6 @@
 import React from "react";
 
-const CompanyList = ({ companies, totalCompanies, loading, currentPage, lastPage, setCurrentPage, error }) => {
+const CompanyList = ({ companies, totalCompanies, loading, currentPage, lastPage, setCurrentPage, onLoadMore, error }) => {
     if (loading && companies.length === 0) {
         return (
             <div className="flex flex-col items-center justify-center py-20">
@@ -37,7 +37,24 @@ const CompanyList = ({ companies, totalCompanies, loading, currentPage, lastPage
                     </svg>
                 </div>
                 <h3 className="text-2xl font-bold text-gray-900 mb-2">Tidak Ada Perusahaan Ditemukan</h3>
-                <p className="text-gray-600">Coba ubah kata kunci pencarian Anda.</p>
+                <p className="text-gray-600 mb-6">Coba ubah kata kunci pencarian Anda atau muat lebih banyak data.</p>
+                <button
+                    onClick={onLoadMore}
+                    disabled={loading}
+                    className="px-6 py-2.5 bg-blue-50 text-blue-700 font-medium rounded-xl hover:bg-blue-100 transition-colors flex items-center gap-2 mx-auto disabled:opacity-50"
+                >
+                    {loading ? (
+                        <>
+                            <div className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                            Memuat...
+                        </>
+                    ) : (
+                        <>
+                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 16l-4-4m0 0l4-4m-4 4h18" /></svg>
+                            Muat Lebih Banyak Data
+                        </>
+                    )}
+                </button>
             </div>
         );
     }
@@ -104,6 +121,27 @@ const CompanyList = ({ companies, totalCompanies, loading, currentPage, lastPage
                 </div>
             </div>
 
+            {/* Load More Data (Moved to Top) */}
+            <div className="flex justify-center mb-6">
+                <button
+                    onClick={onLoadMore}
+                    disabled={loading}
+                    className="text-sm font-medium text-blue-600 hover:text-blue-800 flex items-center gap-2 px-4 py-2 rounded-lg hover:bg-blue-50 transition-colors disabled:opacity-50"
+                >
+                    {loading ? (
+                        <>
+                            <div className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                            Sedang memuat data tambahan...
+                        </>
+                    ) : (
+                        <>
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+                            Muat 1000 Perusahaan Lagi
+                        </>
+                    )}
+                </button>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 mb-10">
                 {companies.map((company) => (
                     <CompanyCard key={company.id_perusahaan} company={company} />
@@ -126,6 +164,8 @@ const CompanyList = ({ companies, totalCompanies, loading, currentPage, lastPage
                     </button>
                 </div>
             </div>
+
+
         </div>
     );
 };
